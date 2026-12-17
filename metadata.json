@@ -1,0 +1,6 @@
+{
+  "name": "SonaLoop Studio",
+  "description": "Custom soundtrack and lo-fi study beat studio powered by Lyria. Pick mood, tempo, and instrumentation or upload a scene photo to generate royalty-free music loops.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
