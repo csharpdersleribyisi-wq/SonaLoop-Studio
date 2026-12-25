@@ -1,12 +1,17 @@
 import { useMemo, useState } from "react";
-import { Download, Play, Search, Sliders } from "lucide-react";
-import type { GeneratedTrack } from "../types/studio";
+import { Download, Play, Search, Sliders, Trash2 } from "lucide-react";
+import { getTrackDownloadFilename } from "../storage/trackStore";
+import type { GeneratedTrack, MusicalScale } from "../types/studio";
 
 export interface SavedRecipe {
   id: string;
   title: string;
   mood: string;
   bpm: number;
+  keyRoot?: string;
+  keyScale?: MusicalScale;
+  swing?: number;
+  energy?: number;
   instruments: string[];
   customPrompt: string;
   createdAt: number;
@@ -17,6 +22,7 @@ interface SessionLoopsListProps {
   activeTrackId: string | null;
   recipes: SavedRecipe[];
   onSelectTrack: (track: GeneratedTrack) => void;
+  onDeleteTrack: (id: string) => void;
   onLoadRecipe: (recipe: SavedRecipe) => void;
 }
 
@@ -29,6 +35,7 @@ export function SessionLoopsList({
   activeTrackId,
   recipes,
   onSelectTrack,
+  onDeleteTrack,
   onLoadRecipe,
 }: SessionLoopsListProps) {
   const [query, setQuery] = useState("");
@@ -41,7 +48,8 @@ export function SessionLoopsList({
       (t) =>
         t.title.toLowerCase().includes(q) ||
         t.mood.toLowerCase().includes(q) ||
-        t.instruments.some((i) => i.toLowerCase().includes(q)),
+        `${t.keyRoot} ${t.keyScale}`.toLowerCase().includes(q) ||
+        t.instruments.some((i) => i.toLowerCase().includes(q))
     );
   }, [tracks, query]);
 
@@ -52,23 +60,23 @@ export function SessionLoopsList({
       (r) =>
         r.title.toLowerCase().includes(q) ||
         r.mood.toLowerCase().includes(q) ||
-        r.instruments.some((i) => i.toLowerCase().includes(q)),
+        r.instruments.some((i) => i.toLowerCase().includes(q))
     );
   }, [recipes, query]);
 
   return (
     <section
       id="session-loops"
-      aria-label="Session Loops and Saved Recipes"
+      aria-label="Saved Loops and Recipes"
       className="rounded-xl border border-[#232A38] bg-[#131822] p-6"
     >
       <div className="flex flex-col gap-4 border-b border-[#232A38] pb-5 md:flex-row md:items-center md:justify-between">
         <div>
           <h2 className="font-display text-xl font-semibold tracking-tight text-[#F3F5F8]">
-            Session Loops &amp; Recipes
+            Saved Loops &amp; Recipes
           </h2>
           <p className="mt-1 text-xs text-[#9BA3B4]">
-            Switch between generated audio renders from this session or reload a saved prompt recipe.
+            Generated and synth-rendered tracks are saved locally in your browser across reloads.
           </p>
         </div>
 
@@ -83,7 +91,7 @@ export function SessionLoopsList({
                   : "text-[#9BA3B4] hover:text-[#F3F5F8]"
               }`}
             >
-              Session Audio ({tracks.length})
+              Saved Audio ({tracks.length})
             </button>
             <button
               type="button"
@@ -107,8 +115,8 @@ export function SessionLoopsList({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter mood or instrument..."
-              aria-label="Filter session loops and recipes"
+              placeholder="Filter mood, key, or instrument..."
+              aria-label="Filter saved loops and recipes"
               className="w-56 rounded-lg border border-[#232A38] bg-[#0B0E14] py-1.5 pl-8 pr-3 text-xs text-[#F3F5F8] placeholder:text-[#5F687B] focus:border-[#E5984E] focus:outline-none"
             />
           </div>
@@ -118,9 +126,9 @@ export function SessionLoopsList({
       {tab === "tracks" ? (
         filteredTracks.length === 0 ? (
           <div className="py-10 text-center">
-            <p className="text-sm font-medium text-[#CBD2E0]">No session audio generated yet</p>
+            <p className="text-sm font-medium text-[#CBD2E0]">No saved audio tracks yet</p>
             <p className="mt-1 text-xs text-[#8892A6]">
-              Generate a loop or scene soundtrack above and it will appear here for instant A/B comparison and export.
+              Click Save 8-Bar Synth WAV or compose with Lyria above—tracks persist automatically in IndexedDB.
             </p>
           </div>
         ) : (
@@ -148,6 +156,10 @@ export function SessionLoopsList({
                     <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono tabular-nums text-[#8892A6]">
                       <span>{item.bpm} BPM</span>
                       <span aria-hidden="true">·</span>
+                      <span>
+                        {item.keyRoot} {item.keyScale}
+                      </span>
+                      <span aria-hidden="true">·</span>
                       <span>{item.mood}</span>
                       <span aria-hidden="true">·</span>
                       <span>{item.formatLabel}</span>
@@ -167,12 +179,20 @@ export function SessionLoopsList({
                     </button>
                     <a
                       href={item.downloadUrl}
-                      download
+                      download={getTrackDownloadFilename(item.title, item.mimeType)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#232A38] bg-[#0B0E14] px-3 py-1.5 text-xs font-medium text-[#9BA3B4] hover:text-[#F3F5F8] transition-colors whitespace-nowrap shrink-0"
                     >
                       <Download className="h-3 w-3" aria-hidden="true" />
                       Export
                     </a>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteTrack(item.id)}
+                      aria-label={`Delete ${item.title}`}
+                      className="inline-flex items-center justify-center rounded-lg border border-[#232A38] bg-[#0B0E14] p-1.5 text-[#8892A6] hover:border-[#DC2626]/50 hover:text-[#FCA5A5] transition-colors shrink-0"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
               );
@@ -183,7 +203,7 @@ export function SessionLoopsList({
         <div className="py-10 text-center">
           <p className="text-sm font-medium text-[#CBD2E0]">No saved recipes found</p>
           <p className="mt-1 text-xs text-[#8892A6]">
-            Recipes are saved automatically each time you generate a soundtrack so you can revisit combinations later.
+            Recipes are saved automatically each time you render or generate a soundtrack.
           </p>
         </div>
       ) : (
@@ -197,6 +217,14 @@ export function SessionLoopsList({
                 <p className="truncate text-sm font-medium text-[#F3F5F8]">{recipe.title}</p>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono tabular-nums text-[#8892A6]">
                   <span>{recipe.bpm} BPM</span>
+                  {recipe.keyRoot && recipe.keyScale && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {recipe.keyRoot} {recipe.keyScale}
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span>{recipe.mood}</span>
                   {recipe.instruments.length > 0 && (

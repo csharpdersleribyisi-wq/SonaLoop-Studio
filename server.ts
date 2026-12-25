@@ -59,9 +59,27 @@ function normalizeImageMimeType(raw?: string): "image/jpeg" | "image/png" | "ima
   return null;
 }
 
+function describeSwing(swing: number): string {
+  if (swing <= 12) return "straight, quantized pocket";
+  if (swing <= 32) return "subtle, relaxed swing";
+  if (swing <= 52) return "classic dusty lo-fi swing";
+  return "deep, laid-back lazy swing";
+}
+
+function describeEnergy(energy: number): string {
+  if (energy <= 25) return "sparse, ambient, minimal percussion";
+  if (energy <= 50) return "calm, unhurried study groove";
+  if (energy <= 75) return "warm, steady rhythmic pulse";
+  return "full, rich layered groove with active percussion";
+}
+
 function buildComposerPrompt(params: {
   mood: string;
   bpm: number;
+  keyRoot: string;
+  keyScale: string;
+  swing: number;
+  energy: number;
   instruments: string[];
   format: "loop-30s" | "full-mp3" | "master-wav";
   customPrompt?: string;
@@ -88,7 +106,9 @@ function buildComposerPrompt(params: {
   return (
     `${refDirective}${durationDirective} ` +
     `Mood and atmosphere: ${params.mood}. ` +
-    `Tempo: strictly around ${params.bpm} BPM. ` +
+    `Key: ${params.keyRoot} ${params.keyScale}. ` +
+    `Tempo: strictly around ${params.bpm} BPM with ${describeSwing(params.swing)} (${params.swing}% swing). ` +
+    `Arrangement energy: ${describeEnergy(params.energy)}. ` +
     `Primary instrumentation: ${instrumentList}. ` +
     `${notesDirective}` +
     `Purely instrumental, warm analog tape character, royalty-free study and background soundtrack production, zero vocals.`
@@ -98,6 +118,10 @@ function buildComposerPrompt(params: {
 function buildScenePrompt(params: {
   mood: string;
   bpm: number;
+  keyRoot: string;
+  keyScale: string;
+  swing: number;
+  energy: number;
   instruments: string[];
   sceneDuration: "loop-30s" | "full-song";
   customPrompt?: string;
@@ -118,7 +142,9 @@ function buildScenePrompt(params: {
 
   return (
     `${durationDirective} ${sceneContext}` +
-    `Target mood: ${params.mood}. Target tempo: around ${params.bpm} BPM. ` +
+    `Target mood: ${params.mood}. Key: ${params.keyRoot} ${params.keyScale}. ` +
+    `Target tempo: around ${params.bpm} BPM with ${describeSwing(params.swing)}. ` +
+    `Arrangement energy: ${describeEnergy(params.energy)}. ` +
     `${instrumentHint}${notesDirective}` +
     `Purely instrumental, warm tactile acoustic and lo-fi production, no vocals.`
   );
@@ -235,6 +261,10 @@ async function startServer() {
         mode?: "composer" | "scene";
         mood?: string;
         bpm?: number;
+        keyRoot?: string;
+        keyScale?: string;
+        swing?: number;
+        energy?: number;
         instruments?: string[];
         format?: "loop-30s" | "full-mp3" | "master-wav";
         sceneDuration?: "loop-30s" | "full-song";
@@ -249,6 +279,13 @@ async function startServer() {
       const mode = body.mode === "scene" ? "scene" : "composer";
       const mood = String(body.mood || "Warm Nostalgia").slice(0, 80);
       const bpm = Math.max(50, Math.min(160, Number(body.bpm || 80)));
+      const keyRoot = String(body.keyRoot || "D").slice(0, 4);
+      const allowedScales = ["Major", "Minor", "Dorian", "Lydian"];
+      const keyScale = allowedScales.includes(String(body.keyScale))
+        ? String(body.keyScale)
+        : "Minor";
+      const swing = Math.max(0, Math.min(70, Number(body.swing ?? 40)));
+      const energy = Math.max(0, Math.min(100, Number(body.energy ?? 42)));
       const instruments = Array.isArray(body.instruments)
         ? body.instruments.map((item) => String(item).slice(0, 50)).slice(0, 10)
         : [];
@@ -267,6 +304,10 @@ async function startServer() {
         const promptText = buildScenePrompt({
           mood,
           bpm,
+          keyRoot,
+          keyScale,
+          swing,
+          energy,
           instruments,
           sceneDuration,
           customPrompt: body.customPrompt,
@@ -315,6 +356,10 @@ async function startServer() {
       const promptText = buildComposerPrompt({
         mood,
         bpm,
+        keyRoot,
+        keyScale,
+        swing,
+        energy,
         instruments,
         format: effectiveFormat,
         customPrompt: body.customPrompt,

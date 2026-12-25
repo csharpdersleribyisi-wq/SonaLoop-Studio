@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { renderLofiLoopToWav } from "./audio/lofiSynth";
 import { ComposerPanel, type ComposerValues } from "./components/ComposerPanel";
 import { PlayerDeck } from "./components/PlayerDeck";
 import { SessionLoopsList, type SavedRecipe } from "./components/SessionLoopsList";
 import { TopBar } from "./components/TopBar";
-import type { GeneratedTrack, StudioMode } from "./types/studio";
+import { deleteTrackFromDB, loadTracksFromDB, saveTrackToDB } from "./storage/trackStore";
+import type { GeneratedTrack, MusicalParams, StudioMode } from "./types/studio";
 
 const RECIPES_STORAGE_KEY = "sonaloop_saved_recipes_v1";
 
@@ -11,6 +13,10 @@ const DEFAULT_COMPOSER: ComposerValues = {
   mode: "composer",
   mood: "Rainy Midnight",
   bpm: 78,
+  keyRoot: "D",
+  keyScale: "Minor",
+  swing: 42,
+  energy: 38,
   instruments: ["Rhodes Electric Piano", "Brushed Jazz Drums", "Upright Acoustic Bass"],
   format: "loop-30s",
   sceneDuration: "loop-30s",
@@ -38,10 +44,12 @@ function loadSavedRecipes(): SavedRecipe[] {
 export default function App() {
   const [composer, setComposer] = useState<ComposerValues>(DEFAULT_COMPOSER);
   const [tracks, setTracks] = useState<GeneratedTrack[]>([]);
+  const [trackBlobs, setTrackBlobs] = useState<Record<string, Blob>>({});
   const [activeTrackId, setActiveTrackId] = useState<string | null>(null);
   const [recipes, setRecipes] = useState<SavedRecipe[]>(() => loadSavedRecipes());
 
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isRenderingSynth, setIsRenderingSynth] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -49,6 +57,27 @@ export default function App() {
   const [editError, setEditError] = useState<string | null>(null);
 
   const timerRef = useRef<number | null>(null);
+  const createdUrlsRef = useRef<string[]>([]);
+
+  // Hydrate persisted tracks and audio blobs from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    void loadTracksFromDB().then(({ tracks: hydratedTracks, blobs }) => {
+      if (cancelled || hydratedTracks.length === 0) return;
+      const blobRecord: Record<string, Blob> = {};
+      blobs.forEach((blob, id) => {
+        blobRecord[id] = blob;
+      });
+      hydratedTracks.forEach((t) => createdUrlsRef.current.push(t.audioUrl));
+      setTracks(hydratedTracks);
+      setTrackBlobs(blobRecord);
+    });
+
+    return () => {
+      cancelled = true;
+      createdUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -78,6 +107,17 @@ export default function App() {
   }, [isGenerating]);
 
   const activeTrack = tracks.find((t) => t.id === activeTrackId) ?? null;
+  const activeTrackBlob = activeTrack ? trackBlobs[activeTrack.id] ?? null : null;
+
+  const musicalParams: MusicalParams = {
+    mood: composer.mood,
+    bpm: composer.bpm,
+    keyRoot: composer.keyRoot,
+    keyScale: composer.keyScale,
+    swing: composer.swing,
+    energy: composer.energy,
+    instruments: composer.instruments,
+  };
 
   const saveRecipe = (values: ComposerValues, title: string) => {
     const nextRecipe: SavedRecipe = {
@@ -85,6 +125,10 @@ export default function App() {
       title,
       mood: values.mood,
       bpm: values.bpm,
+      keyRoot: values.keyRoot,
+      keyScale: values.keyScale,
+      swing: values.swing,
+      energy: values.energy,
       instruments: values.instruments,
       customPrompt: values.customPrompt,
       createdAt: Date.now(),
@@ -92,8 +136,74 @@ export default function App() {
     setRecipes((prev) => [nextRecipe, ...prev].slice(0, 20));
   };
 
+  const persistTrackLocally = async (track: GeneratedTrack, blob: Blob) => {
+    const objectUrl = URL.createObjectURL(blob);
+    createdUrlsRef.current.push(objectUrl);
+    const localTrack: GeneratedTrack = {
+      ...track,
+      audioUrl: objectUrl,
+      downloadUrl: objectUrl,
+      byteLength: blob.size,
+      persisted: true,
+    };
+
+    setTrackBlobs((prev) => ({ ...prev, [localTrack.id]: blob }));
+    setTracks((prev) => [localTrack, ...prev]);
+    setActiveTrackId(localTrack.id);
+
+    try {
+      await saveTrackToDB(localTrack, blob);
+    } catch {
+      // keep in memory even if storage quota is blocked
+    }
+  };
+
+  const handleRenderSynthLoop = async () => {
+    if (isRenderingSynth || isGenerating) return;
+    setErrorMessage(null);
+    setEditError(null);
+    setIsRenderingSynth(true);
+
+    try {
+      const { blob } = await renderLofiLoopToWav(musicalParams, 8);
+      const trackId = `synth-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const trackTitle = `${composer.mood} Synth Loop (${composer.keyRoot} ${composer.keyScale})`;
+
+      const synthTrack: GeneratedTrack = {
+        id: trackId,
+        title: trackTitle,
+        model: "preview-synth",
+        mimeType: "audio/wav",
+        audioUrl: "",
+        downloadUrl: "",
+        byteLength: blob.size,
+        createdAt: Date.now(),
+        mode: composer.mode,
+        mood: composer.mood,
+        bpm: composer.bpm,
+        keyRoot: composer.keyRoot,
+        keyScale: composer.keyScale,
+        swing: composer.swing,
+        energy: composer.energy,
+        instruments: [...composer.instruments],
+        formatLabel: "8-Bar Synth Loop · WAV",
+        promptSummary: `${composer.mood} · ${composer.bpm} BPM · ${composer.keyRoot} ${composer.keyScale}`,
+        canEdit: false,
+      };
+
+      await persistTrackLocally(synthTrack, blob);
+      saveRecipe(composer, trackTitle);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Could not render procedural synth loop."
+      );
+    } finally {
+      setIsRenderingSynth(false);
+    }
+  };
+
   const handleGenerate = async () => {
-    if (isGenerating) return;
+    if (isGenerating || isRenderingSynth) return;
     setErrorMessage(null);
     setEditError(null);
     setIsGenerating(true);
@@ -106,6 +216,10 @@ export default function App() {
           mode: composer.mode,
           mood: composer.mood,
           bpm: composer.bpm,
+          keyRoot: composer.keyRoot,
+          keyScale: composer.keyScale,
+          swing: composer.swing,
+          energy: composer.energy,
           instruments: composer.instruments,
           format: composer.format,
           sceneDuration: composer.sceneDuration,
@@ -138,6 +252,12 @@ export default function App() {
         throw new Error(payload.error || "Unable to generate audio loop.");
       }
 
+      const audioRes = await fetch(payload.audioUrl);
+      if (!audioRes.ok) {
+        throw new Error("Audio generated, but downloading the stream into local storage failed.");
+      }
+      const audioBlob = await audioRes.blob();
+
       const trackTitle =
         composer.mode === "scene" && composer.sceneLabel
           ? `${composer.sceneLabel} — ${composer.mood}`
@@ -151,11 +271,15 @@ export default function App() {
         mimeType: payload.mimeType || "audio/mpeg",
         audioUrl: payload.audioUrl,
         downloadUrl: payload.downloadUrl || payload.audioUrl,
-        byteLength: payload.byteLength || 0,
+        byteLength: audioBlob.size || payload.byteLength || 0,
         createdAt: Date.now(),
         mode: composer.mode,
         mood: composer.mood,
         bpm: composer.bpm,
+        keyRoot: composer.keyRoot,
+        keyScale: composer.keyScale,
+        swing: composer.swing,
+        energy: composer.energy,
         instruments: [...composer.instruments],
         formatLabel: payload.formatLabel || "Studio Loop",
         promptSummary: payload.promptSummary || "",
@@ -164,12 +288,11 @@ export default function App() {
         canEdit: Boolean(payload.canEdit),
       };
 
-      setTracks((prev) => [newTrack, ...prev]);
-      setActiveTrackId(newTrack.id);
+      await persistTrackLocally(newTrack, audioBlob);
       saveRecipe(composer, trackTitle);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : "An unexpected error occurred while generating music.",
+        err instanceof Error ? err.message : "An unexpected error occurred while generating music."
       );
     } finally {
       setIsGenerating(false);
@@ -210,6 +333,12 @@ export default function App() {
         throw new Error(payload.error || "Unable to edit the current track.");
       }
 
+      const audioRes = await fetch(payload.audioUrl);
+      if (!audioRes.ok) {
+        throw new Error("Edited audio was returned, but caching failed.");
+      }
+      const audioBlob = await audioRes.blob();
+
       const editedTrack: GeneratedTrack = {
         ...activeTrack,
         id: payload.id,
@@ -218,7 +347,7 @@ export default function App() {
         mimeType: payload.mimeType || activeTrack.mimeType,
         audioUrl: payload.audioUrl,
         downloadUrl: payload.downloadUrl || payload.audioUrl,
-        byteLength: payload.byteLength || 0,
+        byteLength: audioBlob.size || payload.byteLength || 0,
         createdAt: Date.now(),
         formatLabel: payload.formatLabel || activeTrack.formatLabel,
         notes: payload.notes,
@@ -226,13 +355,31 @@ export default function App() {
         isEdited: true,
       };
 
-      setTracks((prev) => [editedTrack, ...prev]);
-      setActiveTrackId(editedTrack.id);
+      await persistTrackLocally(editedTrack, audioBlob);
     } catch (err) {
       setEditError(err instanceof Error ? err.message : "Track refinement failed.");
     } finally {
       setIsEditing(false);
     }
+  };
+
+  const handleDeleteTrack = (id: string) => {
+    setTracks((prev) => {
+      const target = prev.find((t) => t.id === id);
+      if (target?.audioUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(target.audioUrl);
+      }
+      return prev.filter((t) => t.id !== id);
+    });
+    setTrackBlobs((prev) => {
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+    if (activeTrackId === id) {
+      setActiveTrackId(null);
+    }
+    void deleteTrackFromDB(id);
   };
 
   const handleSelectMode = (mode: StudioMode) => {
@@ -242,6 +389,7 @@ export default function App() {
   const handleNewLoop = () => {
     setErrorMessage(null);
     setEditError(null);
+    setActiveTrackId(null);
     setComposer(DEFAULT_COMPOSER);
     document.getElementById("composer")?.scrollIntoView({ behavior: "smooth" });
   };
@@ -252,6 +400,10 @@ export default function App() {
       mode: "composer",
       mood: recipe.mood,
       bpm: recipe.bpm,
+      keyRoot: recipe.keyRoot ?? prev.keyRoot,
+      keyScale: recipe.keyScale ?? prev.keyScale,
+      swing: typeof recipe.swing === "number" ? recipe.swing : prev.swing,
+      energy: typeof recipe.energy === "number" ? recipe.energy : prev.energy,
       instruments: recipe.instruments,
       customPrompt: recipe.customPrompt,
     }));
@@ -272,7 +424,7 @@ export default function App() {
             Custom soundtracks and lo-fi study loops, scored to your scene
           </h1>
           <p className="mt-2.5 text-sm leading-relaxed text-[#9BA3B4]">
-            Dial in mood, tempo, and instrumentation—or upload a photograph of your room, desk, or landscape—to compose royalty-free loops and uncompressed WAV masters.
+            Dial in mood, key, tempo, swing, and instrumentation—audition live on the built-in lo-fi synth, bake analog textures into WAV, or compose with Lyria.
           </p>
         </div>
 
@@ -283,7 +435,9 @@ export default function App() {
               values={composer}
               onChange={setComposer}
               onGenerate={() => void handleGenerate()}
+              onRenderSynthLoop={() => void handleRenderSynthLoop()}
               isGenerating={isGenerating}
+              isRenderingSynth={isRenderingSynth}
               elapsedSeconds={elapsedSeconds}
               errorMessage={errorMessage}
               onDismissError={() => setErrorMessage(null)}
@@ -293,6 +447,11 @@ export default function App() {
           <div className="lg:col-span-6 lg:sticky lg:top-6">
             <PlayerDeck
               track={activeTrack}
+              trackBlob={activeTrackBlob}
+              musicalParams={musicalParams}
+              onClearTrack={() => setActiveTrackId(null)}
+              onRenderSynthLoop={() => void handleRenderSynthLoop()}
+              isRenderingSynth={isRenderingSynth}
               onApplyEdit={handleApplyEdit}
               isEditing={isEditing}
               editError={editError}
@@ -300,13 +459,14 @@ export default function App() {
           </div>
         </div>
 
-        {/* Session Audio & Recipes */}
+        {/* Saved Loops & Recipes */}
         <div className="mt-8">
           <SessionLoopsList
             tracks={tracks}
             activeTrackId={activeTrackId}
             recipes={recipes}
             onSelectTrack={(t) => setActiveTrackId(t.id)}
+            onDeleteTrack={handleDeleteTrack}
             onLoadRecipe={handleLoadRecipe}
           />
         </div>
@@ -318,21 +478,21 @@ export default function App() {
           className="mt-8 grid grid-cols-1 gap-6 border-t border-[#232A38] pt-8 md:grid-cols-3"
         >
           <div>
-            <h3 className="text-sm font-semibold text-[#F3F5F8]">Royalty-Free Creator Use</h3>
+            <h3 className="text-sm font-semibold text-[#F3F5F8]">Live Synth &amp; Mixed WAV</h3>
             <p className="mt-1.5 text-xs leading-relaxed text-[#8892A6]">
-              Export generated loops and tracks for study streams, podcasts, YouTube backgrounds, and indie game prototypes without per-play licensing fees.
+              Audition your key, swing, and instrumentation live in the deck, save an 8-bar synth loop, and bake tape warmth, vinyl crackle, and rain directly into 16-bit PCM WAV exports.
             </p>
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-[#F3F5F8]">Loop vs. Master WAV</h3>
+            <h3 className="text-sm font-semibold text-[#F3F5F8]">Persistent Browser Library</h3>
             <p className="mt-1.5 text-xs leading-relaxed text-[#8892A6]">
-              Use 30s Loop mode for compact seamless background loops, or Studio Master WAV when you need uncompressed audio for multi-turn stem editing and DAW mixing.
+              Both procedural synth renders and Lyria tracks are stored locally in IndexedDB so your audio loops and prompt recipes stay available across page reloads.
             </p>
           </div>
           <div>
             <h3 className="text-sm font-semibold text-[#F3F5F8]">Instrumental Sketch Input</h3>
             <p className="mt-1.5 text-xs leading-relaxed text-[#8892A6]">
-              Attach an instrumental chord progression in WAV or MP3 format to arrange drums, bass, and lo-fi textures directly around your own harmony.
+              Attach an instrumental chord progression in WAV or MP3 format to arrange drums, bass, and lo-fi textures directly around your own harmony with Lyria 4.
             </p>
           </div>
         </section>

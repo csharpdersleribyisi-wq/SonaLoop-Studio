@@ -1,12 +1,38 @@
 import { useRef, useState } from "react";
-import { AlertCircle, AudioLines, Image as ImageIcon, Loader2, Music2, Upload, X } from "lucide-react";
-import { INSTRUMENT_OPTIONS, MOOD_OPTIONS, SCENE_PRESETS, TEMPO_PRESETS } from "../data/presets";
-import type { OutputFormat, SceneDurationMode, ScenePreset, StudioMode } from "../types/studio";
+import {
+  AlertCircle,
+  AudioLines,
+  Disc3,
+  Image as ImageIcon,
+  Loader2,
+  Music2,
+  Upload,
+  X,
+} from "lucide-react";
+import {
+  INSTRUMENT_OPTIONS,
+  KEY_ROOTS,
+  KEY_SCALES,
+  MOOD_OPTIONS,
+  SCENE_PRESETS,
+  TEMPO_PRESETS,
+} from "../data/presets";
+import type {
+  MusicalScale,
+  OutputFormat,
+  SceneDurationMode,
+  ScenePreset,
+  StudioMode,
+} from "../types/studio";
 
 export interface ComposerValues {
   mode: StudioMode;
   mood: string;
   bpm: number;
+  keyRoot: string;
+  keyScale: MusicalScale;
+  swing: number;
+  energy: number;
   instruments: string[];
   format: OutputFormat;
   sceneDuration: SceneDurationMode;
@@ -24,7 +50,9 @@ interface ComposerPanelProps {
   values: ComposerValues;
   onChange: (updater: (prev: ComposerValues) => ComposerValues) => void;
   onGenerate: () => void;
+  onRenderSynthLoop: () => void;
   isGenerating: boolean;
+  isRenderingSynth: boolean;
   elapsedSeconds: number;
   errorMessage: string | null;
   onDismissError: () => void;
@@ -77,7 +105,9 @@ export function ComposerPanel({
   values,
   onChange,
   onGenerate,
+  onRenderSynthLoop,
   isGenerating,
+  isRenderingSynth,
   elapsedSeconds,
   errorMessage,
   onDismissError,
@@ -89,6 +119,22 @@ export function ComposerPanel({
   const [isLoadingPreset, setIsLoadingPreset] = useState<string | null>(null);
 
   const selectedMoodObj = MOOD_OPTIONS.find((m) => m.label === values.mood) ?? MOOD_OPTIONS[0];
+
+  const handleSelectMood = (moodLabel: string) => {
+    const option = MOOD_OPTIONS.find((m) => m.label === moodLabel);
+    onChange((prev) => ({
+      ...prev,
+      mood: moodLabel,
+      ...(option
+        ? {
+            keyRoot: option.defaultKeyRoot,
+            keyScale: option.defaultKeyScale,
+            swing: option.defaultSwing,
+            energy: option.defaultEnergy,
+          }
+        : {}),
+    }));
+  };
 
   const handleToggleInstrument = (instrument: string) => {
     onChange((prev) => {
@@ -148,8 +194,7 @@ export function ComposerPanel({
 
     try {
       const { base64 } = await readFileAsBase64(file);
-      const mimeType =
-        file.type || (ext === "wav" ? "audio/wav" : "audio/mpeg");
+      const mimeType = file.type || (ext === "wav" ? "audio/wav" : "audio/mpeg");
       onChange((prev) => ({
         ...prev,
         audioRefData: base64,
@@ -176,6 +221,10 @@ export function ComposerPanel({
         sceneLabel: preset.title,
         mood: preset.suggestedMood,
         bpm: preset.suggestedBpm,
+        keyRoot: preset.suggestedKeyRoot ?? prev.keyRoot,
+        keyScale: preset.suggestedKeyScale ?? prev.keyScale,
+        swing: preset.suggestedSwing ?? prev.swing,
+        energy: preset.suggestedEnergy ?? prev.energy,
         instruments: preset.suggestedInstruments,
         customPrompt: preset.promptHint,
       }));
@@ -191,7 +240,9 @@ export function ComposerPanel({
       return `Composing (${elapsedSeconds}s)`;
     }
     if (values.mode === "scene") {
-      return values.sceneDuration === "loop-30s" ? "Generate 30s Scene Loop" : "Compose Scene Soundtrack";
+      return values.sceneDuration === "loop-30s"
+        ? "Generate 30s Scene Loop"
+        : "Compose Scene Soundtrack";
     }
     if (values.format === "master-wav") return "Generate Studio WAV";
     if (values.format === "full-mp3") return "Generate Full Track";
@@ -201,6 +252,24 @@ export function ComposerPanel({
   const canSubmit =
     !isGenerating &&
     (values.mode === "composer" || (values.mode === "scene" && Boolean(values.imageData)));
+
+  const swingLabel =
+    values.swing <= 12
+      ? "Straight"
+      : values.swing <= 32
+      ? "Light"
+      : values.swing <= 52
+      ? "Lo-Fi"
+      : "Lazy";
+
+  const energyLabel =
+    values.energy <= 25
+      ? "Sparse"
+      : values.energy <= 55
+      ? "Calm"
+      : values.energy <= 80
+      ? "Steady"
+      : "Full";
 
   return (
     <section
@@ -215,14 +284,14 @@ export function ComposerPanel({
             Studio Composer
           </h2>
           <p className="mt-1 text-xs text-[#9BA3B4]">
-            Configure mood, tempo, and instrumentation or score directly from a scene photo.
+            Shape mood, key, swing, and instrumentation—live preview locally or score with Lyria.
           </p>
         </div>
 
         <div
           role="tablist"
           aria-label="Composition input mode"
-          className="inline-flex items-center gap-1 rounded-lg bg-[#0B0E14] p-1 border border-[#232A38] shrink-0"
+          className="inline-flex items-center gap-1 rounded-lg border border-[#232A38] bg-[#0B0E14] p-1 shrink-0"
         >
           <button
             type="button"
@@ -255,7 +324,7 @@ export function ComposerPanel({
         </div>
       </div>
 
-      <div className="mt-6 space-y-6">
+      <div className="mt-5 space-y-5">
         {values.mode === "scene" && (
           <div className="space-y-4">
             <div className="flex items-center justify-between">
@@ -286,7 +355,7 @@ export function ComposerPanel({
                   src={values.scenePreviewUrl}
                   alt={values.sceneLabel || "Uploaded scene reference"}
                   referrerPolicy="no-referrer"
-                  className="h-48 w-full object-cover"
+                  className="h-44 w-full object-cover"
                 />
                 <div className="flex items-center justify-between border-t border-[#232A38] bg-[#0B0E14]/90 px-4 py-2.5 text-xs text-[#9BA3B4]">
                   <span className="truncate font-medium text-[#E6E9F0]">
@@ -308,19 +377,17 @@ export function ComposerPanel({
                   e.preventDefault();
                   void handleImageFile(e.dataTransfer.files?.[0]);
                 }}
-                className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[#323C4F] bg-[#0B0E14]/60 px-6 py-7 text-center"
+                className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[#323C4F] bg-[#0B0E14]/60 px-6 py-6 text-center"
               >
-                <Upload className="h-6 w-6 text-[#9BA3B4]" aria-hidden="true" />
-                <p className="mt-2.5 text-sm font-medium text-[#E6E9F0]">
+                <Upload className="h-5 w-5 text-[#9BA3B4]" aria-hidden="true" />
+                <p className="mt-2 text-sm font-medium text-[#E6E9F0]">
                   Drop a study desk, cityscape, or landscape photo
                 </p>
-                <p className="mt-1 text-xs text-[#8892A6]">
-                  JPEG, PNG, or WebP up to 10 MB
-                </p>
+                <p className="mt-1 text-xs text-[#8892A6]">JPEG, PNG, or WebP up to 10 MB</p>
                 <button
                   type="button"
                   onClick={() => imageInputRef.current?.click()}
-                  className="mt-4 rounded-lg border border-[#323C4F] bg-[#181F2C] px-4 py-2 text-xs font-medium text-[#E6E9F0] hover:border-[#E5984E]/60 transition-colors whitespace-nowrap shrink-0"
+                  className="mt-3.5 rounded-lg border border-[#323C4F] bg-[#181F2C] px-4 py-2 text-xs font-medium text-[#E6E9F0] hover:border-[#E5984E]/60 transition-colors whitespace-nowrap shrink-0"
                 >
                   Choose Scene Photo
                 </button>
@@ -338,9 +405,8 @@ export function ComposerPanel({
               }}
             />
 
-            {/* Editorial Scene Presets */}
             <div>
-              <p className="mb-2.5 text-xs font-medium text-[#9BA3B4]">
+              <p className="mb-2 text-xs font-medium text-[#9BA3B4]">
                 Or start from a studio scene preset
               </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -384,7 +450,8 @@ export function ComposerPanel({
                           {isLoadingPreset === preset.id ? "Loading scene..." : preset.title}
                         </p>
                         <p className="mt-0.5 truncate text-[11px] font-mono tabular-nums text-[#8892A6]">
-                          {preset.suggestedBpm} BPM · {preset.suggestedMood}
+                          {preset.suggestedBpm} BPM · {preset.suggestedKeyRoot}{" "}
+                          {preset.suggestedKeyScale}
                         </p>
                       </div>
                     </button>
@@ -393,44 +460,39 @@ export function ComposerPanel({
               </div>
             </div>
 
-            {/* Scene Output Length */}
             <div>
               <span className="block text-sm font-medium text-[#F3F5F8]">Scene Output Length</span>
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => onChange((prev) => ({ ...prev, sceneDuration: "loop-30s" }))}
-                  className={`rounded-lg border px-3.5 py-2.5 text-left transition-colors ${
+                  className={`rounded-lg border px-3.5 py-2 text-left transition-colors ${
                     values.sceneDuration === "loop-30s"
                       ? "border-[#E5984E] bg-[#1D2432] text-[#F3F5F8]"
                       : "border-[#232A38] bg-[#0B0E14] text-[#9BA3B4] hover:text-[#F3F5F8]"
                   }`}
                 >
                   <div className="text-xs font-semibold">30s Scene Loop</div>
-                  <div className="mt-0.5 text-[11px] text-[#8892A6]">
-                    Tight background loop · MP3
-                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#8892A6]">Tight background loop · MP3</div>
                 </button>
                 <button
                   type="button"
                   onClick={() => onChange((prev) => ({ ...prev, sceneDuration: "full-song" }))}
-                  className={`rounded-lg border px-3.5 py-2.5 text-left transition-colors ${
+                  className={`rounded-lg border px-3.5 py-2 text-left transition-colors ${
                     values.sceneDuration === "full-song"
                       ? "border-[#E5984E] bg-[#1D2432] text-[#F3F5F8]"
                       : "border-[#232A38] bg-[#0B0E14] text-[#9BA3B4] hover:text-[#F3F5F8]"
                   }`}
                 >
                   <div className="text-xs font-semibold">Full Atmospheric Track</div>
-                  <div className="mt-0.5 text-[11px] text-[#8892A6]">
-                    Up to 3 min soundtrack · MP3
-                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#8892A6]">Up to 3 min soundtrack · MP3</div>
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* Mood Selector (Shared in both modes) */}
+        {/* Mood Selector */}
         <div>
           <div className="flex items-baseline justify-between gap-4">
             <span className="text-sm font-medium text-[#F3F5F8]">
@@ -439,15 +501,15 @@ export function ComposerPanel({
             <span className="truncate text-xs text-[#8892A6]">{selectedMoodObj.descriptor}</span>
           </div>
 
-          <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
             {MOOD_OPTIONS.map((option) => {
               const active = values.mood === option.label;
               return (
                 <button
                   key={option.id}
                   type="button"
-                  onClick={() => onChange((prev) => ({ ...prev, mood: option.label }))}
-                  className={`rounded-lg border px-3 py-2.5 text-left text-xs font-medium transition-colors whitespace-nowrap truncate ${
+                  onClick={() => handleSelectMood(option.label)}
+                  className={`rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors whitespace-nowrap truncate ${
                     active
                       ? "border-[#E5984E] bg-[#1D2432] text-[#F3F5F8]"
                       : "border-[#232A38] bg-[#0B0E14] text-[#9BA3B4] hover:border-[#3A455A] hover:text-[#F3F5F8]"
@@ -479,10 +541,10 @@ export function ComposerPanel({
             step={1}
             value={values.bpm}
             onChange={(e) => onChange((prev) => ({ ...prev, bpm: Number(e.target.value) }))}
-            className="studio-slider mt-3 w-full"
+            className="studio-slider mt-2.5 w-full"
           />
 
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-2.5 flex flex-wrap gap-2">
             {TEMPO_PRESETS.map((preset) => {
               const active = values.bpm === preset.bpm;
               return (
@@ -490,7 +552,7 @@ export function ComposerPanel({
                   key={preset.label}
                   type="button"
                   onClick={() => onChange((prev) => ({ ...prev, bpm: preset.bpm }))}
-                  className={`rounded-md border px-2.5 py-1.5 text-xs font-mono tabular-nums transition-colors whitespace-nowrap shrink-0 ${
+                  className={`rounded-md border px-2.5 py-1 text-xs font-mono tabular-nums transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? "border-[#E5984E] bg-[#1D2432] text-[#F3F5F8]"
                       : "border-[#232A38] bg-[#0B0E14] text-[#9BA3B4] hover:text-[#F3F5F8]"
@@ -503,6 +565,83 @@ export function ComposerPanel({
           </div>
         </div>
 
+        {/* Key, Swing, and Energy Row */}
+        <div className="grid grid-cols-1 gap-4 border-t border-[#232A38] pt-4 sm:grid-cols-3">
+          <div>
+            <span className="block text-xs font-medium text-[#F3F5F8]">Musical Key</span>
+            <div className="mt-2 grid grid-cols-2 gap-1.5">
+              <select
+                aria-label="Key root note"
+                value={values.keyRoot}
+                onChange={(e) => onChange((prev) => ({ ...prev, keyRoot: e.target.value }))}
+                className="rounded-lg border border-[#232A38] bg-[#0B0E14] px-2.5 py-2 text-xs font-mono text-[#F3F5F8] focus:border-[#E5984E] focus:outline-none"
+              >
+                {KEY_ROOTS.map((root) => (
+                  <option key={root} value={root}>
+                    {root}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Key scale"
+                value={values.keyScale}
+                onChange={(e) =>
+                  onChange((prev) => ({ ...prev, keyScale: e.target.value as MusicalScale }))
+                }
+                className="rounded-lg border border-[#232A38] bg-[#0B0E14] px-2 py-2 text-xs font-medium text-[#F3F5F8] focus:border-[#E5984E] focus:outline-none"
+              >
+                {KEY_SCALES.map((scale) => (
+                  <option key={scale} value={scale}>
+                    {scale}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="swing-slider" className="font-medium text-[#F3F5F8]">
+                Swing
+              </label>
+              <span className="font-mono tabular-nums text-[#E5984E]">
+                {values.swing}% · {swingLabel}
+              </span>
+            </div>
+            <input
+              id="swing-slider"
+              type="range"
+              min={0}
+              max={70}
+              step={1}
+              value={values.swing}
+              onChange={(e) => onChange((prev) => ({ ...prev, swing: Number(e.target.value) }))}
+              className="studio-slider mt-3.5 w-full"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="energy-slider" className="font-medium text-[#F3F5F8]">
+                Energy
+              </label>
+              <span className="font-mono tabular-nums text-[#E5984E]">
+                {values.energy}% · {energyLabel}
+              </span>
+            </div>
+            <input
+              id="energy-slider"
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={values.energy}
+              onChange={(e) => onChange((prev) => ({ ...prev, energy: Number(e.target.value) }))}
+              className="studio-slider mt-3.5 w-full"
+            />
+          </div>
+        </div>
+
         {/* Instrumentation Selector */}
         <div>
           <div className="flex items-center justify-between">
@@ -512,7 +651,7 @@ export function ComposerPanel({
             </span>
           </div>
 
-          <div className="mt-2.5 flex flex-wrap gap-2">
+          <div className="mt-2 flex flex-wrap gap-1.5">
             {INSTRUMENT_OPTIONS.map((inst) => {
               const active = values.instruments.includes(inst);
               return (
@@ -520,7 +659,7 @@ export function ComposerPanel({
                   key={inst}
                   type="button"
                   onClick={() => handleToggleInstrument(inst)}
-                  className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? "border-[#E5984E] bg-[#1D2432] text-[#F3F5F8]"
                       : "border-[#232A38] bg-[#0B0E14] text-[#9BA3B4] hover:border-[#3A455A] hover:text-[#F3F5F8]"
@@ -535,15 +674,15 @@ export function ComposerPanel({
 
         {/* Format & Instrumental Reference (Composer mode) */}
         {values.mode === "composer" && (
-          <div className="space-y-5 border-t border-[#232A38] pt-5">
+          <div className="space-y-4 border-t border-[#232A38] pt-4">
             <div>
-              <span className="block text-sm font-medium text-[#F3F5F8]">Format &amp; Fidelity</span>
+              <span className="block text-sm font-medium text-[#F3F5F8]">Lyria Output Format</span>
               <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <button
                   type="button"
                   disabled={Boolean(values.audioRefData)}
                   onClick={() => onChange((prev) => ({ ...prev, format: "loop-30s" }))}
-                  className={`rounded-lg border px-3 py-2.5 text-left transition-colors disabled:opacity-40 ${
+                  className={`rounded-lg border px-3 py-2 text-left transition-colors disabled:opacity-40 ${
                     values.format === "loop-30s"
                       ? "border-[#E5984E] bg-[#1D2432] text-[#F3F5F8]"
                       : "border-[#232A38] bg-[#0B0E14] text-[#9BA3B4] hover:text-[#F3F5F8]"
@@ -555,7 +694,7 @@ export function ComposerPanel({
                 <button
                   type="button"
                   onClick={() => onChange((prev) => ({ ...prev, format: "full-mp3" }))}
-                  className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                  className={`rounded-lg border px-3 py-2 text-left transition-colors ${
                     values.format === "full-mp3"
                       ? "border-[#E5984E] bg-[#1D2432] text-[#F3F5F8]"
                       : "border-[#232A38] bg-[#0B0E14] text-[#9BA3B4] hover:text-[#F3F5F8]"
@@ -567,22 +706,21 @@ export function ComposerPanel({
                 <button
                   type="button"
                   onClick={() => onChange((prev) => ({ ...prev, format: "master-wav" }))}
-                  className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                  className={`rounded-lg border px-3 py-2 text-left transition-colors ${
                     values.format === "master-wav"
                       ? "border-[#E5984E] bg-[#1D2432] text-[#F3F5F8]"
                       : "border-[#232A38] bg-[#0B0E14] text-[#9BA3B4] hover:text-[#F3F5F8]"
                   }`}
                 >
                   <div className="text-xs font-semibold">Studio Master</div>
-                  <div className="mt-0.5 text-[11px] text-[#8892A6]">Editable · Uncompressed WAV</div>
+                  <div className="mt-0.5 text-[11px] text-[#8892A6]">Editable · WAV</div>
                 </button>
               </div>
             </div>
 
-            {/* Optional Instrumental Audio Reference */}
             <div>
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-[#F3F5F8]">
+                <span className="text-xs font-medium text-[#F3F5F8]">
                   Instrumental Audio Reference (Optional)
                 </span>
                 {values.audioRefName && (
@@ -603,22 +741,23 @@ export function ComposerPanel({
                   </button>
                 )}
               </div>
-              <p className="mt-0.5 text-xs text-[#8892A6]">
-                Upload a chord sketch or melody (instrumental WAV/MP3 only) to arrange a beat around it.
-              </p>
 
-              <div className="mt-2.5 flex items-center gap-3">
+              <div className="mt-2 flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => audioInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 rounded-lg border border-[#232A38] bg-[#0B0E14] px-3.5 py-2 text-xs font-medium text-[#E6E9F0] hover:border-[#3A455A] transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 rounded-lg border border-[#232A38] bg-[#0B0E14] px-3 py-1.5 text-xs font-medium text-[#E6E9F0] hover:border-[#3A455A] transition-colors whitespace-nowrap shrink-0"
                 >
                   <AudioLines className="h-3.5 w-3.5 text-[#E5984E]" aria-hidden="true" />
-                  {values.audioRefName ? "Replace Audio Sketch" : "Attach Instrumental Audio"}
+                  {values.audioRefName ? "Replace Sketch" : "Attach Instrumental Audio"}
                 </button>
-                {values.audioRefName && (
+                {values.audioRefName ? (
                   <span className="truncate text-xs font-mono text-[#9BA3B4]">
                     {values.audioRefName}
+                  </span>
+                ) : (
+                  <span className="text-xs text-[#8892A6]">
+                    WAV or MP3 chord sketch, no vocals
                   </span>
                 )}
               </div>
@@ -639,7 +778,7 @@ export function ComposerPanel({
 
         {/* Custom Arrangement Notes */}
         <div>
-          <label htmlFor="arrangement-notes" className="block text-sm font-medium text-[#F3F5F8]">
+          <label htmlFor="arrangement-notes" className="block text-xs font-medium text-[#F3F5F8]">
             Arrangement Notes (Optional)
           </label>
           <textarea
@@ -648,7 +787,7 @@ export function ComposerPanel({
             value={values.customPrompt}
             onChange={(e) => onChange((prev) => ({ ...prev, customPrompt: e.target.value }))}
             placeholder="e.g. Sparse Rhodes intro for 4 bars, sidechained kick, subtle jazz brush groove..."
-            className="mt-2 w-full rounded-lg border border-[#232A38] bg-[#0B0E14] px-3.5 py-2.5 text-sm text-[#F3F5F8] placeholder:text-[#5F687B] focus:border-[#E5984E] focus:outline-none"
+            className="mt-1.5 w-full rounded-lg border border-[#232A38] bg-[#0B0E14] px-3.5 py-2 text-sm text-[#F3F5F8] placeholder:text-[#5F687B] focus:border-[#E5984E] focus:outline-none"
           />
         </div>
 
@@ -674,16 +813,32 @@ export function ComposerPanel({
           </div>
         )}
 
-        {/* Primary Action */}
-        <button
-          type="button"
-          disabled={!canSubmit}
-          onClick={onGenerate}
-          className="flex w-full items-center justify-center gap-2.5 rounded-lg bg-[#E5984E] px-5 py-3 text-sm font-semibold text-[#0B0E14] hover:bg-[#EEAA67] disabled:cursor-not-allowed disabled:opacity-45 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5984E]"
-        >
-          {isGenerating && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-          <span>{generateButtonLabel}</span>
-        </button>
+        {/* Actions: Render Local Synth Loop (always works offline) + Generate with Lyria */}
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <button
+            type="button"
+            disabled={isRenderingSynth || isGenerating}
+            onClick={onRenderSynthLoop}
+            className="flex items-center justify-center gap-2 rounded-lg border border-[#323C4F] bg-[#181F2C] px-4 py-3 text-xs font-semibold text-[#F3F5F8] hover:border-[#E5984E] disabled:cursor-not-allowed disabled:opacity-45 transition-all whitespace-nowrap"
+          >
+            {isRenderingSynth ? (
+              <Loader2 className="h-4 w-4 animate-spin text-[#E5984E]" aria-hidden="true" />
+            ) : (
+              <Disc3 className="h-4 w-4 text-[#E5984E]" aria-hidden="true" />
+            )}
+            <span>{isRenderingSynth ? "Rendering WAV..." : "Save 8-Bar Synth WAV"}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!canSubmit || isRenderingSynth}
+            onClick={onGenerate}
+            className="flex items-center justify-center gap-2 rounded-lg bg-[#E5984E] px-4 py-3 text-xs font-semibold text-[#0B0E14] hover:bg-[#EEAA67] disabled:cursor-not-allowed disabled:opacity-45 transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5984E]"
+          >
+            {isGenerating && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            <span>{generateButtonLabel}</span>
+          </button>
+        </div>
       </div>
     </section>
   );

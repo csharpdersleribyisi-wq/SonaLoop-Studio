@@ -4,11 +4,26 @@ export type OutputFormat = "loop-30s" | "full-mp3" | "master-wav";
 
 export type SceneDurationMode = "loop-30s" | "full-song";
 
-export interface GenerateMusicRequest {
-  mode: StudioMode;
+export type MusicalScale = "Major" | "Minor" | "Dorian" | "Lydian";
+
+export type TrackSource =
+  | "lyria-4"
+  | "lyria-3.5"
+  | "lyria-3-clip-preview"
+  | "preview-synth";
+
+export interface MusicalParams {
   mood: string;
   bpm: number;
+  keyRoot: string;
+  keyScale: MusicalScale;
+  swing: number; // 0 to 70 (%)
+  energy: number; // 0 to 100 (%)
   instruments: string[];
+}
+
+export interface GenerateMusicRequest extends MusicalParams {
+  mode: StudioMode;
   format: OutputFormat;
   sceneDuration?: SceneDurationMode;
   customPrompt?: string;
@@ -34,7 +49,7 @@ export interface GeneratedTrack {
   id: string;
   title: string;
   interactionId?: string;
-  model: "lyria-4" | "lyria-3.5" | "lyria-3-clip-preview";
+  model: TrackSource;
   mimeType: string;
   audioUrl: string;
   downloadUrl: string;
@@ -43,6 +58,10 @@ export interface GeneratedTrack {
   mode: StudioMode;
   mood: string;
   bpm: number;
+  keyRoot: string;
+  keyScale: MusicalScale;
+  swing: number;
+  energy: number;
   instruments: string[];
   formatLabel: string;
   promptSummary: string;
@@ -50,6 +69,7 @@ export interface GeneratedTrack {
   scenePreviewUrl?: string;
   canEdit: boolean;
   isEdited?: boolean;
+  persisted?: boolean;
 }
 
 export interface ScenePreset {
@@ -59,6 +79,10 @@ export interface ScenePreset {
   imageUrl: string;
   suggestedMood: string;
   suggestedBpm: number;
+  suggestedKeyRoot?: string;
+  suggestedKeyScale?: MusicalScale;
+  suggestedSwing?: number;
+  suggestedEnergy?: number;
   suggestedInstruments: string[];
   promptHint: string;
 }
